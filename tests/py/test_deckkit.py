@@ -1538,6 +1538,31 @@ class RepageHeadingTest(unittest.TestCase):
         self.assertIn('Pasal 3 — Jam Kerja', [u['text'] for u in merged])
 
 
+class RepageHeadingsCheckTest(unittest.TestCase):
+    """Review 2026-12-20: a string instead of a list was read one character at a time (every row
+    became a heading) and a bad regex crashed with re.error instead of a plan error."""
+
+    def test_list_of_patterns_passes(self):
+        from tools.deckkit import repage
+        self.assertEqual(repage._headings({"headings": [r"^Pasal \d+"]}), [r"^Pasal \d+"])
+        self.assertEqual(repage._headings({}), [])
+
+    def test_string_instead_of_list_refused(self):
+        from tools.deckkit import repage
+        with self.assertRaisesRegex(ValueError, "headings"):
+            repage._headings({"headings": "^Pasal"})
+
+    def test_bad_regex_refused(self):
+        from tools.deckkit import repage
+        with self.assertRaisesRegex(ValueError, "headings"):
+            repage._headings({"headings": ["Pasal (\\d+"]})
+
+    def test_non_string_item_refused(self):
+        from tools.deckkit import repage
+        with self.assertRaisesRegex(ValueError, "headings"):
+            repage._headings({"headings": [3]})
+
+
 class RepageParagraphTest(unittest.TestCase):
     def test_short_item_merges_long_paragraph_does_not(self):
         from tools.deckkit import repage

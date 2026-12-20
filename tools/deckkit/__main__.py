@@ -635,7 +635,7 @@ def main(argv=None):
             for n, status in res:
                 print(f"{n:02d} {status}")
             return 1 if any(st not in ("OK", "exists") for _, st in res) else 0
-    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:  # OSError: also shutil.Error, PermissionError
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     return 0

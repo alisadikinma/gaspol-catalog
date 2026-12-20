@@ -153,19 +153,35 @@ def layout(units, n_pages, page_h, first_top, top, bottom, scale, headings=()):
     return placed
 
 
+def _headings(plan):
+    """The plan's ``headings``: a list of regex strings, checked up front. A bare string used to be
+    read one character at a time (every row a heading) and a bad pattern crashed with re.error."""
+    hs = plan.get("headings", [])
+    if not isinstance(hs, list):
+        raise ValueError(f"plan headings must be a list of regexes, got {type(hs).__name__}: {hs!r}")
+    for h in hs:
+        if not isinstance(h, str):
+            raise ValueError(f"plan headings: each entry must be a regex string, got {h!r}")
+        try:
+            re.compile(h)
+        except re.error as exc:
+            raise ValueError(f"plan headings: bad regex {h!r}: {exc}") from None
+    return hs
+
+
 def repage(plan, base=None):
     import pymupdf
 
     if not isinstance(plan, dict):
         base = Path(plan).parent
         plan = json.loads(Path(plan).read_text())
+    headings = _headings(plan)
     base = Path(base or ".")
     res = lambda p: str(p if Path(p).is_absolute() else base / p)
     src = pymupdf.open(res(plan["src"]))
     W, H = src[0].rect.width, src[0].rect.height
     n = plan["pages"]
     first_top, top, bottom = plan.get("first_top", plan.get("top", 60)), plan.get("top", 60), plan.get("bottom", 60)
-    headings = plan.get("headings", [])
     units = _units(src, plan.get("keep", []), plan.get("max_lines", 4), headings)
 
     scale, placed = 1.0, None

@@ -75,3 +75,31 @@ class ShiftTest(CornerTest):
         xs = [x for x in range(1000) for y in range(0, 80) if sum(im.getpixel((x, y))) < 200]
         self.assertTrue(xs)
         self.assertLess(max(xs), 700)
+
+
+class ReviewFixTest(CornerTest):
+    """Review 2026-12-20."""
+
+    def test_big_shift_keeps_logo_on_the_page(self):
+        src = self.page("01.png", (243, 246, 245))
+        out = self.d / "out.png"
+        corner.paste(src, out, self.d / "logo.png", pos="tr", shift_x_frac=2.0)
+        im = Image.open(out).convert("RGB")
+        xs = [x for x in range(1000) for y in range(0, 80) if sum(im.getpixel((x, y))) < 200]
+        self.assertTrue(xs, "logo pasted off the page")
+        self.assertGreaterEqual(min(xs), 0)
+
+    def test_logo_wider_than_page_refused(self):
+        src = self.d / "tiny.png"
+        Image.new("RGB", (60, 400), (243, 246, 245)).save(src)
+        with self.assertRaisesRegex(ValueError, "wider"):
+            corner.paste(src, self.d / "o.png", self.d / "logo.png", height_frac=0.2)
+
+    def test_single_page_file_as_src(self):
+        # the shifted page is run alone: SRC may be one file, DST a file or a folder
+        src = self.page("07.png", (243, 246, 245))
+        (self.d / "out").mkdir()
+        self.assertEqual(corner.paste_dir(src, self.d / "out", self.d / "logo.png"), ["07.png"])
+        self.assertTrue((self.d / "out" / "07.png").exists())
+        self.assertEqual(corner.paste_dir(src, self.d / "x.png", self.d / "logo.png"), ["07.png"])
+        self.assertTrue((self.d / "x.png").exists())
