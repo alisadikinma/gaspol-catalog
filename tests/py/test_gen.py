@@ -528,3 +528,47 @@ class FitRefsTest(unittest.TestCase):
     def test_none_and_empty(self):
         self.assertIsNone(gen.fit_refs(None, self.dir))
         self.assertIsNone(gen.fit_refs([], self.dir))
+
+    # Review 2026-12-20: house style refs go into every slide and _one runs on 4 threads, so the
+    # same oversized ref was rewritten in place by several threads at once; two refs sharing a
+    # stem overwrote each other; transparency turned black and phone EXIF rotation was dropped.
+
+    def test_same_stem_in_two_folders_gives_two_copies(self):
+        from PIL import Image
+        (self.dir / "a").mkdir(); (self.dir / "b").mkdir()
+        pa, pb = self.dir / "a" / "bg.png", self.dir / "b" / "bg.png"
+        Image.new("RGB", (40, 40), (255, 0, 0)).save(pa)
+        Image.new("RGB", (40, 40), (0, 0, 255)).save(pb)
+        oa, ob = gen.fit_refs([str(pa), str(pb)], self.dir / "raw", cap=1)
+        self.assertNotEqual(oa, ob)
+        self.assertGreater(Image.open(oa).getpixel((20, 20))[0], 200)
+        self.assertGreater(Image.open(ob).getpixel((20, 20))[2], 200)
+
+    def test_many_threads_on_one_ref_all_get_a_whole_file(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from PIL import Image
+        import random
+        p = self.dir / "style.png"
+        rnd = random.Random(2)
+        Image.frombytes("RGB", (600, 600), bytes(rnd.getrandbits(8) for _ in range(600 * 600 * 3))).save(p)
+        with ThreadPoolExecutor(8) as ex:
+            outs = list(ex.map(lambda _: gen.fit_refs([str(p)], self.dir / "raw", cap=1)[0], range(16)))
+        self.assertEqual(len(set(outs)), 1)
+        Image.open(outs[0]).load()  # a truncated JPEG raises here
+        left = sorted(f.name for f in (self.dir / "raw" / "refs-fit").iterdir())
+        self.assertEqual(left, [Path(outs[0]).name], "temporary files left behind")
+
+    def test_transparent_ref_becomes_white_not_black(self):
+        from PIL import Image
+        p = self.dir / "cutout.png"
+        Image.new("RGBA", (40, 40), (0, 0, 0, 0)).save(p)
+        out = gen.fit_refs([str(p)], self.dir / "raw", cap=1)[0]
+        self.assertTrue(all(c > 240 for c in Image.open(out).getpixel((20, 20))))
+
+    def test_phone_photo_rotation_is_kept(self):
+        from PIL import Image
+        p = self.dir / "phone.jpg"
+        exif = Image.Exif(); exif[0x0112] = 6  # stored landscape, shown portrait
+        Image.new("RGB", (200, 100), (90, 90, 90)).save(p, exif=exif)
+        out = gen.fit_refs([str(p)], self.dir / "raw", cap=1)[0]
+        self.assertEqual(Image.open(out).size, (100, 200))

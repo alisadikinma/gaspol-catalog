@@ -1,10 +1,12 @@
 """Prompt manifest -> slide images through an external image generator (image MCP client)."""
+import hashlib
 import inspect
 import json
 import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,6 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from .prompts import prompt_body, prompt_sha
+from .refstrip import open_rgb
 
 ENV_CLIENT = "DECKKIT_IMAGE_CLIENT"
 NO_CLIENT = "no image client: set image_client in the house standard or DECKKIT_IMAGE_CLIENT"
@@ -211,20 +214,39 @@ def fit_refs(refs, raw_dir, cap=REF_CAP):
         if not p.is_file() or p.stat().st_size <= cap:
             out.append(r)
             continue
-        dest_dir = Path(raw_dir) / "refs-fit"
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / (p.stem + ".jpg")
-        img = Image.open(p).convert("RGB")
+        out.append(str(_fit_one(p, Path(raw_dir) / "refs-fit", cap)))
+    return out
+
+
+def _fit_one(p, dest_dir, cap):
+    """One smaller copy per source file and version. House style refs go into every slide and the
+    slides run on several threads, so the same ref is fitted many times at once: each thread writes
+    its own temp file and moves it into place in one step, and a copy already made is reused.
+    The name carries a hash of path, size and mtime: two refs named ``bg`` no longer overwrite
+    each other, and an edited original gets a fresh copy."""
+    st = p.stat()
+    key = hashlib.sha1(f"{p.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:10]
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{p.stem}-{key}.jpg"
+    if dest.exists():
+        return dest
+    img = open_rgb(p)
+    fd, tmp = tempfile.mkstemp(prefix=f".{dest.stem}-", suffix=".jpg", dir=dest_dir)
+    os.close(fd)
+    tmp = Path(tmp)
+    try:
         side, quality = 3072, 90
         while True:
             im = img.copy()
             im.thumbnail((side, side))
-            im.save(dest, "JPEG", quality=quality)
-            if dest.stat().st_size <= cap or side <= 256:
+            im.save(tmp, "JPEG", quality=quality)
+            if tmp.stat().st_size <= cap or side <= 256:
                 break
             side, quality = int(side * 0.75), max(60, quality - 5)
-        out.append(str(dest))
-    return out
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return dest
 
 
 def _one(item, root, generator, out_dir, raw_dir, ver, tries, kw, with_style, fetcher=None, jobs=None,

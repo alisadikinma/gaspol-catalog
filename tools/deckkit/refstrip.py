@@ -7,7 +7,21 @@ areas become white; a white gap separates them. No text is added.
 """
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
+
+
+def open_rgb(path, bg=(255, 255, 255)):
+    """Open an image the way it is shown: EXIF rotation applied (a phone photo is stored sideways
+    with a "rotate" tag), transparency flattened onto ``bg`` (a plain RGB convert turns it black)."""
+    im = Image.open(path)
+    im.load()
+    im = ImageOps.exif_transpose(im)
+    if im.mode in ("RGBA", "LA", "P", "PA"):
+        im = im.convert("RGBA")
+        flat = Image.new("RGB", im.size, bg)
+        flat.paste(im, mask=im.split()[-1])
+        return flat
+    return im.convert("RGB")
 
 
 def strip(paths, height=768, gap=24, bg=(255, 255, 255)):
@@ -19,15 +33,7 @@ def strip(paths, height=768, gap=24, bg=(255, 255, 255)):
             raise FileNotFoundError(f"refstrip: no such image: {p}")
     tiles = []
     for p in paths:
-        im = Image.open(p)
-        im.load()
-        if im.mode in ("RGBA", "LA", "P"):
-            im = im.convert("RGBA")
-            flat = Image.new("RGB", im.size, bg)
-            flat.paste(im, mask=im.split()[-1])
-            im = flat
-        else:
-            im = im.convert("RGB")
+        im = open_rgb(p, bg)
         w = max(1, round(im.width * height / im.height))
         tiles.append(im.resize((w, height), Image.LANCZOS))
     out = Image.new("RGB", (sum(t.width for t in tiles) + gap * (len(tiles) - 1), height), bg)

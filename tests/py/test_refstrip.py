@@ -45,3 +45,12 @@ class RefstripTest(unittest.TestCase):
         out = refstrip.strip([p, b], height=50, gap=0)
         self.assertEqual(out.mode, "RGB")
         self.assertEqual(out.getpixel((25, 25)), (255, 255, 255))
+
+    def test_phone_photo_rotation_is_kept(self):
+        # review 2026-12-20: a JPEG stored landscape with EXIF "rotate 90" came out sideways
+        p = self.d / "phone.jpg"
+        exif = Image.Exif(); exif[0x0112] = 6
+        Image.new("RGB", (200, 100), (90, 90, 90)).save(p, exif=exif)
+        b = self.img("b.png", (100, 100), (0, 0, 0))
+        out = refstrip.strip([p, b], height=100, gap=0)
+        self.assertEqual(out.width, 50 + 100)  # portrait 100x200 scaled to height 100 -> 50 wide
