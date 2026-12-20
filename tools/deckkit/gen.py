@@ -196,6 +196,37 @@ class _Jobs:
                 self.path.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
 
 
+REF_CAP = 9_500_000  # the image endpoint refuses a reference file over 10 MB
+
+
+def fit_refs(refs, raw_dir, cap=REF_CAP):
+    """Reference paths ready to submit: any file over ``cap`` bytes is replaced by a smaller JPEG
+    copy in ``raw_dir/refs-fit`` (the original is never touched). Added 2026-11-24: a 30.5 MB
+    environment ref failed the submit with "exceeds 10 MB cap for this endpoint"."""
+    if not refs:
+        return None
+    out = []
+    for r in refs:
+        p = Path(r)
+        if not p.is_file() or p.stat().st_size <= cap:
+            out.append(r)
+            continue
+        dest_dir = Path(raw_dir) / "refs-fit"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / (p.stem + ".jpg")
+        img = Image.open(p).convert("RGB")
+        side, quality = 3072, 90
+        while True:
+            im = img.copy()
+            im.thumbnail((side, side))
+            im.save(dest, "JPEG", quality=quality)
+            if dest.stat().st_size <= cap or side <= 256:
+                break
+            side, quality = int(side * 0.75), max(60, quality - 5)
+        out.append(str(dest))
+    return out
+
+
 def _one(item, root, generator, out_dir, raw_dir, ver, tries, kw, with_style, fetcher=None, jobs=None,
          notifier=None):
     n = item["n"]
@@ -246,7 +277,8 @@ def _one(item, root, generator, out_dir, raw_dir, ver, tries, kw, with_style, fe
                 if notifier is not None and fetcher and _accepts(generator, "wait"):
                     hook = {"wait": False}
                 r = str(generator(prompt=prompt, aspect="16:9", output_format="png",
-                                  output_dir=str(raw_dir), refs=item.get("refs") or None, **kw, **extra,
+                                  output_dir=str(raw_dir), refs=fit_refs(item.get("refs"), raw_dir),
+                                  **kw, **extra,
                                   **hook))
                 found = _UUID.search(r)
                 if hook and found and not r.startswith("OK"):

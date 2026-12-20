@@ -311,6 +311,32 @@ def text(im, xy, text, font, size, fill=(24, 38, 66), anchor="la", index=0, rect
     d.text(tuple(xy), text, font=ImageFont.truetype(font, int(size), index=index), fill=tuple(fill), anchor=anchor)
 
 
+def bbox(im, box, colour=(220, 38, 38), width=8, radius=14, label=None, font=None, size=34,
+         label_colour=(255, 255, 255), pad=10):
+    """A detection-style marker: a rounded outline around ``box`` and, with ``label``, a filled tab
+    carrying the label at its top-left corner (above the box, or just inside it when there is no
+    room above). Drawn after render so the model never invents the marker or its wording; the
+    inside of the box is left untouched. ``font`` is required when ``label`` is given."""
+    x0, y0, x1, y1 = [int(v) for v in box]
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError(f"bbox: box must be [x0, y0, x1, y1] with x1 > x0 and y1 > y0, got {box}")
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((x0, y0, x1, y1), radius=int(radius), outline=tuple(colour), width=int(width))
+    if not label:
+        return
+    if not font:
+        raise ValueError("bbox: a label needs a font")
+    f = ImageFont.truetype(font, int(size))
+    l, t, r, b = d.textbbox((0, 0), label, font=f)
+    tw, th = r - l, b - t
+    tab_h = th + 2 * pad
+    ty = y0 - tab_h + int(width) // 2 if y0 - tab_h >= 0 else y0 + int(width)
+    tx = x0
+    d.rounded_rectangle((tx, ty, tx + tw + 2 * pad, ty + tab_h), radius=max(4, int(radius) // 2),
+                        fill=tuple(colour))
+    d.text((tx + pad - l, ty + pad - t), label, font=f, fill=tuple(label_colour))
+
+
 def stars(im, center, count=5, r=21, gap=52, fill=(251, 188, 4)):
     """A row of filled five-point stars, the first centred at ``center``."""
     d = ImageDraw.Draw(im)
@@ -393,7 +419,8 @@ def logo_slanted(im, slot, file, tint=None, flag_after=None, widen=1.12, nudge=-
     im.alpha_composite(big.resize((rw, rh), Image.LANCZOS), (ox, oy))
 
 
-OPS = ("logo", "photo", "image", "logo_box", "flag", "card", "text", "stars", "whiten", "logo_slanted")
+OPS = ("logo", "photo", "image", "logo_box", "flag", "card", "text", "stars", "whiten", "logo_slanted",
+       "bbox")
 
 
 def _path(base, p):
@@ -461,7 +488,7 @@ def run(plan, base_dir="."):
                        o.get("dark_fringe", False))
         else:
             {"image": image, "logo_box": logo_box, "flag": flag, "card": card, "text": text,
-             "stars": stars}[kind](im, **o)
+             "stars": stars, "bbox": bbox}[kind](im, **o)
     px = im.load()
     left = 0
     for y in range(im.height):

@@ -13,14 +13,17 @@ Plan file::
      "first_top": 100,            # page 1 starts lower, leaving room for `deckkit letterhead`
      "top": 60, "bottom": 60,     # margins of the packed body
      "keep": [["Hormat kami", "Founder & CEO"]],   # rows from first to last match stay together
+     "headings": ["^Pasal \\d+"],  # regexes: rows that are headings even without a trailing ':'
      "footer": "Halaman {n} dari {total}", "footer_size": 8}
 
 Gaps between rows are kept as they were (scaled), except a gap that falls on a page break. A
-short row ending in ':' ("Catatan :") is never left alone at the bottom of a page, and a
+short row ending in ':' ("Catatan :"), or a row matching one of ``headings``, is never left
+alone at the bottom of a page, and a
 paragraph or list item of up to ``max_lines`` rows (default 4) is never split, so no page starts
 with the stray last word of a bullet.
 """
 import json
+import re
 from pathlib import Path
 
 
@@ -50,7 +53,7 @@ def _rows(page):
     return rows
 
 
-def _units(doc, keep, max_lines=4):
+def _units(doc, keep, max_lines=4, headings=()):
     """Flat list of units {page, y0, y1, text, gap_before}; ``keep`` groups merge rows."""
     units = []
     for i, page in enumerate(doc):
@@ -59,7 +62,7 @@ def _units(doc, keep, max_lines=4):
             units.append({"page": i, "y0": y0, "y1": y1, "text": t,
                           "gap": 0 if prev is None else y0 - prev})
             prev = y1
-    units = _paragraphs(units, max_lines)
+    units = _paragraphs(units, max_lines, headings)
     for first, last in keep:
         a = next((k for k, u in enumerate(units) if first in u["text"]), None)
         b = next((k for k, u in enumerate(units) if last in u["text"] and (a is None or k >= a)), None)
@@ -89,7 +92,7 @@ def starts_item(text):
     return head[:-1].isdigit() and head[-1:] in ".)"
 
 
-def _paragraphs(units, max_lines):
+def _paragraphs(units, max_lines, headings=()):
     """Merge the rows of one paragraph or list item into one unit when it has at most
     ``max_lines`` rows, so no page starts or ends with a single stray line of it. A row continues
     the paragraph above when it sits on the same source page, follows at line spacing, and opens
@@ -108,7 +111,8 @@ def _paragraphs(units, max_lines):
     for u in units:
         h = u["y1"] - u["y0"]
         cont = (run and u["page"] == run[-1]["page"] and u["text"] and 0 <= u["gap"] < 0.6 * h
-                and not starts_item(u["text"]) and not is_heading(u["text"]) and not is_heading(run[-1]["text"]))
+                and not starts_item(u["text"]) and not is_heading(u["text"], headings=headings)
+                and not is_heading(run[-1]["text"], headings=headings))
         if not cont:
             flush()
         run.append(u)
@@ -116,13 +120,18 @@ def _paragraphs(units, max_lines):
     return out
 
 
-def is_heading(text, max_len=40):
-    """A short row ending in ':' ("Lingkup :", "Catatan :") belongs with the row after it."""
+def is_heading(text, max_len=40, headings=()):
+    """A short row ending in ':' ("Lingkup :", "Catatan :"), or a row matching one of the
+    ``headings`` regexes ("Pasal 3 — Jam Kerja"), belongs with the row after it."""
     t = text.strip()
-    return bool(t) and t.endswith(":") and len(t) <= max_len
+    if not t:
+        return False
+    if any(re.search(h, t) for h in headings):
+        return True
+    return t.endswith(":") and len(t) <= max_len
 
 
-def layout(units, n_pages, page_h, first_top, top, bottom, scale):
+def layout(units, n_pages, page_h, first_top, top, bottom, scale, headings=()):
     """Assign units to pages at ``scale``. Returns [(page_index, y_out, unit)] or None if it
     needs more than ``n_pages``. A heading row (see :func:`is_heading`) is moved to the next page
     together with the row after it rather than left alone at the bottom."""
@@ -131,7 +140,7 @@ def layout(units, n_pages, page_h, first_top, top, bottom, scale):
         h = (u["y1"] - u["y0"]) * scale
         gap = u["gap"] * scale if k else 0
         need = h
-        if is_heading(u["text"]) and k + 1 < len(units):
+        if is_heading(u["text"], headings=headings) and k + 1 < len(units):
             nxt = units[k + 1]
             need = h + nxt["gap"] * scale + (nxt["y1"] - nxt["y0"]) * scale
         if y + gap + need > page_h - bottom and y > (first_top if p == 0 else top):
@@ -156,11 +165,12 @@ def repage(plan, base=None):
     W, H = src[0].rect.width, src[0].rect.height
     n = plan["pages"]
     first_top, top, bottom = plan.get("first_top", plan.get("top", 60)), plan.get("top", 60), plan.get("bottom", 60)
-    units = _units(src, plan.get("keep", []), plan.get("max_lines", 4))
+    headings = plan.get("headings", [])
+    units = _units(src, plan.get("keep", []), plan.get("max_lines", 4), headings)
 
     scale, placed = 1.0, None
     while scale >= plan.get("min_scale", 0.8):
-        placed = layout(units, n, H, first_top, top, bottom, scale)
+        placed = layout(units, n, H, first_top, top, bottom, scale, headings)
         if placed:
             break
         scale = round(scale - 0.01, 2)

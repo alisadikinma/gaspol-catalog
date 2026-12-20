@@ -341,3 +341,105 @@ class TextBudgetTest(Base):
     def build(self, slides, strict=False):
         top = {"strict_budget": True} if strict else {}
         return prompts.build(self.spec(slides, **top), house=HOUSE, preset=PRESET_NAME)
+
+
+class NoTextSlideTest(unittest.TestCase):
+    """A pure illustration (an image placed inside an HTML slide) prints no text. Added 2026-11-13:
+    a price slide needed two text-free package illustrations and `text: []` was refused."""
+    CTX = {"seller": "ContohAI", "language": "Indonesian", "audience": "a distributor"}
+
+    def test_empty_text_still_refused_without_reason(self):
+        with self.assertRaisesRegex(ValueError, "field 'text' is empty"):
+            prompts.render_prompt(slide(3, text=[]), PRESET, self.CTX)
+
+    def test_no_text_reason_allows_empty_text(self):
+        out = prompts.render_prompt(slide(3, text=[], no_text="ilustrasi kartu harga"), PRESET, self.CTX)
+        self.assertIn("TEXT:\n- none: this canvas prints no text at all", out)
+        self.assertIn("RULES ContohAI", out)  # guard block survives
+
+    def test_no_text_with_text_is_contradiction(self):
+        with self.assertRaisesRegex(ValueError, "no_text"):
+            prompts.render_prompt(slide(3, no_text="x"), PRESET, self.CTX)
+
+    def test_no_text_reason_must_be_non_empty(self):
+        with self.assertRaisesRegex(ValueError, "no_text"):
+            prompts.render_prompt(slide(3, text=[], no_text="  "), PRESET, self.CTX)
+
+
+class ClientStyleTest(Base):
+    """spec "client_style" replaces the preset STYLE block (client brand look), keeps guard and text."""
+
+    def test_client_style_replaces_preset_style(self):
+        self.build([slide(1)])
+        before = (self.dir / "prompts" / "slide-01.md").read_text(encoding="utf-8")
+        p = self.spec([slide(1)], client_style="STYLE: deep purple and gold for {seller}.")
+        prompts.build(p, house=HOUSE, preset=PRESET_NAME)
+        after = (self.dir / "prompts" / "slide-01.md").read_text(encoding="utf-8")
+        self.assertIn("STYLE: deep purple and gold for ContohAI.", after)
+        self.assertNotIn("#f3f6f5", after)
+        self.assertIn("#f3f6f5", before)
+        self.assertIn('"Judul 1"', after)
+        self.assertIn("RULES", after)
+
+    def test_client_style_must_be_text(self):
+        p = self.spec([slide(1)], client_style="   ")
+        with self.assertRaisesRegex(ValueError, "client_style"):
+            prompts.build(p, house=HOUSE, preset=PRESET_NAME)
+
+    def test_slide_extra_still_appended(self):
+        p = self.spec([slide(1, extra="EXTRA ONE.")], client_style="STYLE: purple.")
+        prompts.build(p, house=HOUSE, preset=PRESET_NAME)
+        out = (self.dir / "prompts" / "slide-01.md").read_text(encoding="utf-8")
+        self.assertIn("STYLE: purple. EXTRA ONE.", out)
+
+
+class HouseStyleOverrideTest(Base):
+    """slide "house_style": true keeps the preset STYLE block even when the spec has client_style."""
+
+    def test_slide_opts_back_into_house_style(self):
+        p = self.spec([slide(1), slide(2, house_style=True)], client_style="STYLE: purple.")
+        prompts.build(p, house=HOUSE, preset=PRESET_NAME)
+        one = (self.dir / "prompts" / "slide-01.md").read_text(encoding="utf-8")
+        two = (self.dir / "prompts" / "slide-02.md").read_text(encoding="utf-8")
+        self.assertIn("STYLE: purple.", one)
+        self.assertNotIn("STYLE: purple.", two)
+        self.assertIn("#f3f6f5", two)
+
+
+class PlateTest(unittest.TestCase):
+    """2026-11-24 (Natuna deck): a PPTX deck types its text in PowerPoint, so each render is a
+    text-free background plate. The slide intro ("a finished presentation slide"), the wordmark
+    allowance and the no-blur rule of the slide guard made the model draw slide chrome and
+    flattened the cinematic depth. A slide with "plate" gets its own intro and guard."""
+    CTX = {"seller": "ContohAI", "language": "Indonesian", "audience": "a distributor"}
+
+    def plate(self, **kw):
+        return slide(3, text=[], no_text="typed in PPTX", plate="background for a PPTX slide", **kw)
+
+    def test_plate_drops_slide_intro_and_slide_guard(self):
+        out = prompts.render_prompt(self.plate(), PRESET, self.CTX)
+        self.assertNotIn("INTRO", out)
+        self.assertNotIn("RULES ContohAI", out)
+        self.assertIn("single full-bleed 16:9 picture", out)
+        self.assertIn("prints no text at all", out)
+        self.assertIn("softly out of focus", out)
+
+    def test_plate_keeps_layout_visual_style_and_log(self):
+        out = prompts.render_prompt(self.plate(extra="Blank hulls."), PRESET, self.CTX)
+        self.assertIn("LAYOUT: lay3", out)
+        self.assertIn("VISUAL: vis3", out)
+        self.assertIn("STYLE for ContohAI. Blank hulls.", out)
+        self.assertTrue(out.endswith(prompts.LOG_HEADING))
+
+    def test_plate_people_flag_changes_people_rule(self):
+        self.assertIn("No people anywhere", prompts.render_prompt(self.plate(), PRESET, self.CTX))
+        out = prompts.render_prompt(self.plate(people=True), PRESET, self.CTX)
+        self.assertIn("No people other than the figures described", out)
+
+    def test_plate_needs_no_text(self):
+        with self.assertRaises(ValueError):
+            prompts.render_prompt(slide(3, plate="bg"), PRESET, self.CTX)
+
+    def test_plate_needs_reason(self):
+        with self.assertRaises(ValueError):
+            prompts.render_prompt(slide(3, text=[], no_text="x", plate=" "), PRESET, self.CTX)

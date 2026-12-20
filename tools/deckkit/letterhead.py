@@ -130,7 +130,12 @@ def letterhead(plan, base=None):
         for op in ops:
             if op[0] == "text":
                 _, pos, text, alias, ffile, size, colour = op
-                page.insert_text(pos, text, fontname=alias, fontfile=ffile, fontsize=size, color=colour)
+                # TextWriter embeds the font under its own resource name. page.insert_text would
+                # skip registering "helv" when the pasted source page already uses it (repage's
+                # footer does), leaving the header line with no font: blank in poppler/Preview.
+                tw = pymupdf.TextWriter(page.rect)
+                tw.append(pos, text, font=fonts[alias], fontsize=size)
+                tw.write_text(page, color=colour)
             elif op[0] == "logo":
                 page.insert_image(op[1], stream=logo_png)
             else:

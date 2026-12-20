@@ -1154,6 +1154,33 @@ class ComposeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out of range"):
             compose.run(self.plan([{"op": "logo", "slot": {"index": 9}, "file": "black.png"}]), self.dir)
 
+    def test_bbox_draws_outline_and_label_tab_leaving_inside_clean(self):
+        # Defect marker drawn in post (never by the image model): outline + label tab above it.
+        dst, _, left = compose.run(self.plan([
+            {"op": "whiten", "colour": [240, 240, 240]},
+            {"op": "bbox", "box": [100, 120, 300, 260], "width": 6, "label": "Terlewat",
+             "font": fonts.find_font(), "size": 22}]), self.dir)
+        a = np.asarray(Image.open(dst)).astype(int)
+        self.assertEqual(left, 0)
+        self.assertGreater(a[190, 102, 0] - a[190, 102, 1], 120)    # left edge is red
+        self.assertEqual(a[190, 200].tolist()[:3], [240, 240, 240])  # inside untouched
+        tab = a[86:118, 100:200]
+        self.assertGreater(((tab[..., 0] - tab[..., 1]) > 120).sum(), 200)  # red tab above the box
+        self.assertGreater((tab.sum(-1) > 700).sum(), 20)                   # white label letters
+
+    def test_bbox_label_moves_inside_when_no_room_above(self):
+        dst, _, _ = compose.run(self.plan([
+            {"op": "whiten", "colour": [240, 240, 240]},
+            {"op": "bbox", "box": [100, 4, 300, 200], "label": "X", "font": fonts.find_font(), "size": 22}]),
+            self.dir)
+        a = np.asarray(Image.open(dst)).astype(int)
+        inside = a[10:40, 110:140]
+        self.assertGreater(((inside[..., 0] - inside[..., 1]) > 120).sum(), 100)
+
+    def test_bbox_rejects_bad_box(self):
+        with self.assertRaisesRegex(ValueError, "bbox"):
+            compose.run(self.plan([{"op": "whiten"}, {"op": "bbox", "box": [300, 10, 100, 50]}]), self.dir)
+
     def test_flag_card_text_stars_image_draw(self):
         import os
         dst, _, left = compose.run(self.plan([
@@ -1375,6 +1402,34 @@ class LetterheadTest(unittest.TestCase):
             pix = p1.get_pixmap(clip=pymupdf.Rect(72, 25, 200, 70))
             self.assertLess(min(pix.samples), 50)  # the logo is visible, not covered by the page background
 
+    def test_header_fonts_registered_when_source_already_uses_helv(self):
+        # repage writes its footer in Base14 "helv"; a header line in the same font was then
+        # written without a font resource on the new page, so poppler showed nothing
+        try:
+            import pymupdf
+        except ImportError:
+            self.skipTest('needs pymupdf')
+        import re
+        from tools.deckkit import letterhead
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            doc = pymupdf.open()
+            for k in range(2):
+                pg = doc.new_page()
+                pg.insert_text((72, 200), f'isi {k}')
+                pg.insert_text((260, 820), f'Halaman {k + 1} dari 2', fontname='helv', fontsize=8)
+            doc.save(d / 's.pdf')
+            letterhead.letterhead({'src': 's.pdf', 'dst': 'k.pdf', 'pages': [1, 2],
+                                   'lines': [{'text': 'PT CONTOH', 'bold': True, 'size': 11},
+                                             {'text': 'Jalan Contoh 1', 'size': 8}]}, base=d)
+            out = pymupdf.open(d / 'k.pdf')
+            for page in out:
+                own = out.xref_get_key(page.xref, 'Resources/Font')[1]
+                used = set(re.findall(r'/([\w+-]+) [\d.]+ Tf', page.read_contents().decode('latin1')))
+                missing = {f for f in used if f'/{f} ' not in own and f'/{f}>' not in own}
+                self.assertEqual(missing, set(), f'page {page.number + 1} uses fonts it does not declare')
+                self.assertIn('Jalan Contoh 1', page.get_text())
+
 
 class LetterheadTrimTest(unittest.TestCase):
     def test_logo_trimmed_to_ink(self):
@@ -1460,6 +1515,27 @@ class RepageHeadingTest(unittest.TestCase):
         self.assertEqual(page_of['Catatan :'], page_of['baris 3'])
         self.assertTrue(repage.is_heading('Lingkup  :'))
         self.assertFalse(repage.is_heading('Harga untuk 150 unit pertama (menjadi aset SPS), dapat dilakukan:'))
+
+    def test_heading_pattern_from_plan_moves_with_next_row(self):
+        # contract headings ("Pasal 3 — Jam Kerja") end without ':'; the plan names them
+        from tools.deckkit import repage
+        units = [{'y0': 0, 'y1': 10, 'text': f'baris {k}', 'gap': 5} for k in range(5)]
+        units.insert(3, {'y0': 0, 'y1': 10, 'text': 'Pasal 3 — Jam Kerja', 'gap': 5})
+        placed = repage.layout(units, 3, 60, 0, 0, 0, 1.0)
+        page_of = {u['text']: p for p, _, u in placed}
+        self.assertNotEqual(page_of['Pasal 3 — Jam Kerja'], page_of['baris 3'])  # old default: left behind
+        placed = repage.layout(units, 3, 60, 0, 0, 0, 1.0, headings=[r'^Pasal \d+'])
+        page_of = {u['text']: p for p, _, u in placed}
+        self.assertEqual(page_of['Pasal 3 — Jam Kerja'], page_of['baris 3'])
+        self.assertTrue(repage.is_heading('Pasal 10 — Perselisihan', headings=[r'^Pasal \d+']))
+        self.assertFalse(repage.is_heading('sesuai Pasal 4 ayat 2.', headings=[r'^Pasal \d+']))
+
+    def test_heading_pattern_row_does_not_join_paragraph(self):
+        from tools.deckkit import repage
+        row = lambda t: {'page': 0, 'y0': 0, 'y1': 12, 'text': t, 'gap': 3}
+        units = [row('isi pasal dua'), row('Pasal 3 — Jam Kerja'), row('1. Jam kerja')]
+        merged = repage._paragraphs(units, 4, headings=[r'^Pasal \d+'])
+        self.assertIn('Pasal 3 — Jam Kerja', [u['text'] for u in merged])
 
 
 class RepageParagraphTest(unittest.TestCase):
@@ -1756,3 +1832,24 @@ class ReflowTest(unittest.TestCase):
         out, report = patch.reflow({"fixes": [{"src": "a.png", "dst": "b.png", "ops": [
             {"op": "words", "line": [20, 36, 0, 200]}]}]}, d)
         self.assertEqual(report[0], [[10, 39], [60, 99], [120, 139]])
+
+
+class BandPrimaryFracTest(unittest.TestCase):
+    """primary_frac sets the first logo's height as a share of the band (default 0.78)."""
+
+    def _ink_height(self, primary_frac):
+        from PIL import Image
+        from tools.deckkit import band
+        page = Image.new("RGB", (1000, 560), (255, 255, 255))
+        logo = Image.new("RGBA", (200, 100), (0, 0, 0, 255))
+        out = band.add_band(page, "X", logos=[logo], band_frac=0.1, primary_frac=primary_frac)
+        import numpy as np
+        a = np.asarray(out.convert("L"))[560:, 700:]
+        rows = np.where((a < 40).any(axis=1))[0]
+        return rows.max() - rows.min() + 1
+
+    def test_smaller_primary(self):
+        self.assertLess(self._ink_height(0.4), self._ink_height(0.78))
+
+    def test_default_unchanged(self):
+        self.assertEqual(self._ink_height(0.78), 78)

@@ -494,3 +494,37 @@ class LoadNotifierTest(unittest.TestCase):
         hook = gen.load_notifier(self.CLIENT)
         self.assertFalse(hasattr(hook, "local_url"))
         hook.close()
+
+
+class FitRefsTest(unittest.TestCase):
+    """2026-11-24 (Natuna deck): a 30.5 MB environment ref failed the submit with
+    "exceeds 10 MB cap for this endpoint". gen now sends a smaller JPEG copy of any ref over
+    the cap and leaves small refs and the original file untouched."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.dir = Path(self._t.name)
+
+    def test_small_ref_passes_unchanged(self):
+        from PIL import Image
+        p = self.dir / "small.png"
+        Image.new("RGB", (64, 64), (10, 20, 30)).save(p)
+        self.assertEqual(gen.fit_refs([str(p)], self.dir / "raw"), [str(p)])
+
+    def test_large_ref_gets_smaller_copy(self):
+        from PIL import Image
+        import random
+        p = self.dir / "big.png"
+        rnd = random.Random(1)
+        img = Image.frombytes("RGB", (900, 900), bytes(rnd.getrandbits(8) for _ in range(900 * 900 * 3)))
+        img.save(p)
+        cap = p.stat().st_size // 2
+        out = gen.fit_refs([str(p)], self.dir / "raw", cap=cap)
+        self.assertNotEqual(out[0], str(p))
+        self.assertLessEqual(Path(out[0]).stat().st_size, cap)
+        self.assertTrue(p.is_file())
+
+    def test_none_and_empty(self):
+        self.assertIsNone(gen.fit_refs(None, self.dir))
+        self.assertIsNone(gen.fit_refs([], self.dir))

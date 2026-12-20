@@ -104,6 +104,23 @@ def main(argv=None):
     s.add_argument("--approved", action="store_true",
                    help="the human approved the renders (page numbers are stamped only after that)")
 
+    s = sub.add_parser("html-build", help="slide spec JSON (pptx-build format) -> offline HTML5 deck folder")
+    s.add_argument("spec", help="JSON spec, same format as pptx-build (tools/deckkit/pptxdeck.py)")
+    s.add_argument("out", help="output folder: index.html + assets/")
+
+    s = sub.add_parser("pptx-build", help="slide spec JSON -> editable pptx (bg, autoplay video, text, panels, notes)")
+    s.add_argument("spec", help="JSON spec, see tools/deckkit/pptxdeck.py; paths relative to its folder")
+    s.add_argument("out")
+
+    s = sub.add_parser("corner", help="paste one real logo into the same corner of every page (auto dark/white)")
+    s.add_argument("src")
+    s.add_argument("dst")
+    s.add_argument("--logo", required=True)
+    s.add_argument("--pos", default="tr", choices=["tr", "tl", "br", "bl"])
+    s.add_argument("--height-frac", type=float, default=0.042, help="logo height as a fraction of page height")
+    s.add_argument("--margin-frac", type=float, default=0.035, help="margin as a fraction of page width")
+    s.add_argument("--shift-x-frac", type=float, default=0.0, help="move the logo toward the centre (page whose corner holds a portrait)")
+
     s = sub.add_parser("band", help="add a footer band to each page")
     s.add_argument("src_dir", help="folder of pages, or a JSON map {\"01\": \"renders/01-r28.png\", ...} (paths relative to it)")
     s.add_argument("dst_dir")
@@ -123,6 +140,8 @@ def main(argv=None):
     s.add_argument("--sub-colour", help="R,G,B of the --sub line (default: the band text grey)")
     s.add_argument("--band-frac", type=float, default=0.055,
                    help="band height as a share of the page width (default 0.055; Google Business Profile allows <= 0.10)")
+    s.add_argument("--primary-frac", type=float, default=0.78,
+                   help="height of the first logo as a share of the band (default 0.78)")
     s.add_argument("--secondary-frac", type=float, default=0.34,
                    help="height of every logo after the first, as a share of the band (default 0.34; ~0.6 for an equal lockup)")
 
@@ -181,6 +200,11 @@ def main(argv=None):
     s.add_argument("--font", help=".ttf for the mark (default: system font search)")
     s.add_argument("--trim-out", metavar="DIR", help="also save each trimmed, scaled logo here (for band --logos)")
 
+    s = sub.add_parser("refstrip", help="several reference photos -> one side-by-side strip (fits the per-request ref cap)")
+    s.add_argument("out")
+    s.add_argument("images", nargs="+")
+    s.add_argument("--height", type=int, default=768)
+    s.add_argument("--gap", type=int, default=24)
     s = sub.add_parser("logo-square", help="logo centred on a square canvas, inside the circle a profile crops to")
     s.add_argument("logo")
     s.add_argument("out", help="output PNG or JPG")
@@ -348,6 +372,15 @@ def main(argv=None):
         elif a.cmd == "pptx":
             from . import pptx
             print(f"{pptx.build_pptx(a.images, a.out, transition=a.transition, jpeg_quality=a.jpeg_quality, fit_image=a.fit_image)} slides -> {a.out}")
+        elif a.cmd == "html-build":
+            from . import htmldeck
+            print(f"{htmldeck.build_file(a.spec, a.out)} slides -> {a.out}/index.html")
+        elif a.cmd == "pptx-build":
+            from . import pptxdeck
+            print(f"{pptxdeck.build_file(a.spec, a.out)} slides -> {a.out}")
+        elif a.cmd == "corner":
+            from . import corner
+            print(f"logo on {len(corner.paste_dir(a.src, a.dst, a.logo, pos=a.pos, height_frac=a.height_frac, margin_frac=a.margin_frac, shift_x_frac=a.shift_x_frac))} pages")
         elif a.cmd == "stamp":
             from . import stamp
             _need_approved(a)
@@ -398,7 +431,7 @@ def main(argv=None):
                               total=len(names) if a.numbers else None,
                               number_fmt=a.number_fmt, fit_canvas=fit, font_path=a.font,
                               url_colour=tuple(int(v) for v in a.url_colour.split(",")) if a.url_colour else None,
-                              sub=a.sub, band_frac=a.band_frac, secondary_frac=a.secondary_frac,
+                              sub=a.sub, band_frac=a.band_frac, secondary_frac=a.secondary_frac, primary_frac=a.primary_frac,
                               sub_colour=tuple(int(v) for v in a.sub_colour.split(",")) if a.sub_colour else None
                               ).save(os.path.join(a.dst_dir, n))
             print(f"{len(names)} pages banded")
@@ -470,6 +503,11 @@ def main(argv=None):
             from . import lockup
             lockup.square(a.logo, size=a.size, safe=a.safe, bg=tuple(int(v) for v in a.bg.split(","))).save(a.out)
             print(a.out)
+        elif a.cmd == "refstrip":
+            from . import refstrip
+            im = refstrip.strip(a.images, height=a.height, gap=a.gap)
+            im.save(a.out)
+            print(f"{a.out} {im.width}x{im.height}")
         elif a.cmd == "lockup":
             from . import lockup
             parts = []

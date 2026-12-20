@@ -70,6 +70,14 @@ def _text_lines(slide, preset):
     text = slide.get("text")
     if not isinstance(text, (list, tuple)) and text:
         raise ValueError(f"slide {n}: field 'text' must be a list of [role, text]")
+    no_text = slide.get("no_text")
+    if no_text is not None:
+        # A text-free illustration (placed inside an HTML slide). Needs a reason, and no lines.
+        if not isinstance(no_text, str) or not no_text.strip():
+            raise ValueError(f"slide {n}: field 'no_text' must be a non-empty reason")
+        if text:
+            raise ValueError(f"slide {n}: field 'no_text' is set but 'text' has lines; drop one")
+        return []
     if not text:
         raise ValueError(f"slide {n}: field 'text' is empty")
     roles = preset.get("roles", {})
@@ -107,10 +115,17 @@ def render_prompt(slide, preset, ctx):
         if preset["people_clause_from"] not in guard:
             raise ValueError(f"slide {slide.get('n')}: people is set but people_clause_from is not in the preset guard")
         guard = guard.replace(preset["people_clause_from"], preset["people_clause_to"])
-    style = fill(preset["style"])
+    # A client brand look (spec "client_style") replaces the preset palette/type block; guard and text stay.
+    # A slide may opt back into the house look (e.g. the seller's own portfolio slide) with "house_style": true.
+    use_client = ctx.get("client_style") and not slide.get("house_style")
+    style = fill(ctx["client_style"]) if use_client else fill(preset["style"])
     if slide.get("extra"):
         style += " " + slide["extra"]
     lines = "\n".join(f'- {role}: "{value}"' for role, value in _text_lines(slide, preset))
+    if "plate" in slide:
+        return _plate_prompt(slide, style, lines)
+    if not lines:
+        lines = "- none: this canvas prints no text at all — no words, letters, numbers, labels or logos."
     blocks = [
         fill(preset["intro"]),
         f"LAYOUT: {slide['layout']}",
@@ -124,6 +139,42 @@ def render_prompt(slide, preset, ctx):
     if left:
         raise ValueError(f"slide {slide.get('n')}: unfilled placeholder {left.group(0)} in the prompt")
     return prompt + f"\n\n{LOG_HEADING}"
+
+
+PLATE_INTRO = ("A single full-bleed 16:9 picture used as the background plate of a presentation "
+               "slide. It is one image only: no slide layout, no frame, no title area, no panels, "
+               "no interface.")
+PLATE_RULES = (
+    "RULES: The words before each colon are instructions and are never printed. This picture "
+    "prints no text at all: no words, letters, numbers, labels, logos, watermarks or signatures, "
+    "in any language. Documents, packages, signs, ship hulls, containers and screens are blank. "
+    "No brand names or logos anywhere. {people} Natural depth of field is allowed: the background "
+    "may be softly out of focus while the main subject stays sharp. No borders, frames or "
+    "vignette boxes; the picture reaches the first and last pixel column and row. Nothing clipped.")
+
+
+def _plate_prompt(slide, style, lines):
+    """Text-free background plate for a deck whose text is typed in PowerPoint (added 2026-11-24).
+
+    The slide intro and slide guard are written for a finished slide: they invite slide chrome,
+    allow a wordmark, and forbid blur. A plate needs none of that, so it gets its own intro and
+    rules; layout, visual, style and the revision log heading stay."""
+    n = slide.get("n")
+    reason = slide["plate"]
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError(f"slide {n}: field 'plate' must be a non-empty reason")
+    if "no_text" not in slide or lines:
+        raise ValueError(f"slide {n}: field 'plate' needs 'no_text' and an empty 'text'")
+    people = ("No people other than the figures described." if slide.get("people")
+              else "No people anywhere.")
+    blocks = [
+        PLATE_INTRO,
+        f"LAYOUT: {slide['layout']}",
+        f"VISUAL: {slide['visual']}",
+        style,
+        PLATE_RULES.replace("{people}", people),
+    ]
+    return "\n\n".join(blocks) + f"\n\n{LOG_HEADING}"
 
 
 def _check_budget(slide, preset, strict=False):
@@ -226,6 +277,11 @@ def build(spec_path, house=None, preset=None, out_dir=None, only=None, house_pat
     ctx = {"seller": house["seller"],
            "language": spec.get("language") or house.get("language", house_mod.DEFAULT_LANGUAGE),
            "audience": spec.get("audience", "")}
+    if "client_style" in spec:
+        cs = spec["client_style"]
+        if not isinstance(cs, str) or not cs.strip():
+            raise ValueError("client_style must be a non-empty string (the client's brand STYLE block)")
+        ctx["client_style"] = cs.strip()
     _check_spec(slides, pre, strict_budget=spec.get("strict_budget") is True)
     if only:
         missing = [n for n in only if n not in {s["n"] for s in slides}]

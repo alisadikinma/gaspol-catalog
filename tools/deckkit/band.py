@@ -28,12 +28,13 @@ def letterbox(page, size):
 
 def add_band(page, text, logos=(), band_frac=0.055, bg=(255, 255, 255), ink=GREY, rule=RULE, sep="×",
              font_path=None, url=None, number=None, total=None, number_fmt="{n} / {total}", fit_canvas=None,
-             url_colour=None, sub=None, secondary_frac=0.34, sub_colour=None):
+             url_colour=None, sub=None, secondary_frac=0.34, sub_colour=None, primary_frac=0.78):
     """Return a new image ``band_frac`` taller than ``page``.
 
     ``sub`` adds a second, smaller text line under ``text`` (a short description). Text that would
     run under the logos shrinks to fit the space left of them. ``secondary_frac`` is the height of
     every logo after the first, as a share of the band (default 0.34; ~0.6 for an equal lockup).
+    ``primary_frac`` is the first logo's height as a share of the band (default 0.78).
 
     ``logos`` is a left-to-right list of PIL images shown at the right edge, separated by ``sep``.
     The first logo is drawn tallest (primary brand), later ones smaller (the seller's lockup).
@@ -63,7 +64,7 @@ def add_band(page, text, logos=(), band_frac=0.055, bg=(255, 255, 255), ink=GREY
     fsep = load_font(int(b * 0.34 * scale), font_path)
     gap = int(b * 0.3 * scale)
     for i, logo in enumerate(reversed(list(logos))):
-        target = int(b * (0.78 if i == len(logos) - 1 else secondary_frac) * scale)
+        target = int(b * (primary_frac if i == len(logos) - 1 else secondary_frac) * scale)
         lg = trim(logo)
         lg = lg.resize((max(1, int(lg.width * target / lg.height)), target), Image.LANCZOS)
         x -= lg.width
