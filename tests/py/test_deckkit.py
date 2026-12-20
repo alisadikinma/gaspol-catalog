@@ -1878,3 +1878,48 @@ class BandPrimaryFracTest(unittest.TestCase):
 
     def test_default_unchanged(self):
         self.assertEqual(self._ink_height(0.78), 78)
+
+
+class CliOsErrorTest(unittest.TestCase):
+    """Review 2026-12-20: OSErrors other than FileNotFoundError (shutil.Error from an html-build
+    copy, PermissionError on a locked folder) escaped main() as a raw traceback."""
+
+    def run_cli(self, argv):
+        import contextlib
+        import io
+        from tools.deckkit import __main__ as cli
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(argv)
+        return rc, err.getvalue()
+
+    @unittest.skipIf(hasattr(__import__("os"), "geteuid") and __import__("os").geteuid() == 0,
+                     "root ignores folder permissions")
+    def test_permission_error_prints_fail(self):
+        import os
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            Image.new("RGB", (400, 200), (243, 246, 245)).save(d / "01.png")
+            lg = Image.new("RGBA", (40, 10), (0, 0, 0, 0))
+            lg.paste((20, 30, 40, 255), (2, 2, 38, 8))
+            lg.save(d / "logo.png")
+            locked = d / "locked"
+            locked.mkdir()
+            os.chmod(locked, 0o500)
+            try:
+                rc, err = self.run_cli(["corner", str(d / "01.png"), str(locked / "01.png"),
+                                        "--logo", str(d / "logo.png")])
+            finally:
+                os.chmod(locked, 0o700)
+        self.assertEqual(rc, 1)
+        self.assertTrue(err.startswith("FAIL: "), err)
+        self.assertNotIn("Traceback", err)
+
+    def test_html_build_copy_error_prints_fail(self):
+        import shutil
+        from unittest import mock
+        from tools.deckkit import htmldeck
+        with mock.patch.object(htmldeck, "build_file", side_effect=shutil.Error([("a", "b", "File name too long")])):
+            rc, err = self.run_cli(["html-build", "spec.json", "out"])
+        self.assertEqual(rc, 1)
+        self.assertTrue(err.startswith("FAIL: "), err)
