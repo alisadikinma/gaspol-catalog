@@ -38,7 +38,7 @@ next one:
 Requires `gaspol-pitch` for the review engine, plus 19 sales and strategy skills.
 Run `bash tests/deps-present.sh` to check.
 
-Version 0.13.2.
+Version 0.13.3.
 
 See `CLAUDE.md` for the rules and `references/b2b/` for the brain.
 
@@ -55,6 +55,7 @@ The [gaspol-one](https://github.com/alisadikinma/gaspol-one) marketplace also ca
 
 ## Changelog
 
+- 0.13.3 — `corner` keeps the logo on the page and takes a single page file; `repage` checks plan `headings`; the CLI reports file errors as FAIL instead of a traceback
 - 0.13.2 — `gen` oversized-ref copies are safe across parallel slides and unique per source; refs keep phone EXIF rotation and turn transparency white (also `refstrip`)
 - 0.13.1 — `html-build`: a local embed's folder copy skips OUT_DIR, so OUT_DIR may sit inside it without the copy recursing
 - 0.13.0 — `deckkit pptx-build` / `html-build`: one slide spec to an interactive pptx or browser deck (hidden slides, jump buttons, video timing, embed); `corner` logo, `refstrip` reference strip
