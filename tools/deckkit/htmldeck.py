@@ -113,7 +113,21 @@ def _split_html_only(spec):
     return clean
 
 
-def _embed(it, base, assets, used):
+def _skip_deck_output(out_dir, assets):
+    """copytree ``ignore``: never copy OUT_DIR, its assets/ or the build folder into an embed.
+
+    A local embed copies its whole folder. When that folder holds OUT_DIR (mockup.html beside
+    spec.json, OUT_DIR next to them) the copy would land inside its own source and recurse until
+    the path is too long; when it IS OUT_DIR it would drag the deck's previous assets along.
+    """
+    skip = {Path(out_dir).resolve(), (Path(out_dir) / "assets").resolve(), Path(assets).resolve()}
+
+    def ignore(folder, names):
+        return [n for n in names if (Path(folder) / n).resolve() in skip]
+    return ignore
+
+
+def _embed(it, base, assets, used, out_dir):
     if _is_url(it["src"]):
         url = it["src"]
     else:
@@ -124,7 +138,7 @@ def _embed(it, base, assets, used):
         while dest.exists():
             n += 1
             dest = assets / f"embed-{f.parent.name}-{n}"
-        shutil.copytree(f.parent, dest)
+        shutil.copytree(f.parent, dest, ignore=_skip_deck_output(out_dir, assets))
         url = f"assets/{dest.name}/{f.name}"
     passive = (' tabindex="-1" data-replay="1"', ";pointer-events:none") if it.get("passive") else ("", "")
     return (f'<iframe class="ab em" data-src="{html.escape(url)}" style="{_pct(it["box"])}{passive[1]}"{passive[0]} '
@@ -150,7 +164,7 @@ def _items(s, base, assets, out_dir, used, font):
         elif t == "text":
             out.append(_text(it, font))
         elif t == "embed":
-            out.append(_embed(it, base, assets, used))
+            out.append(_embed(it, base, assets, used, out_dir))
         elif t == "button":
             active = it.get("active", False)
             bg = _rgba(it.get("fill", "#0E7C86"))  # the fill as given, as in the pptx (no fade)

@@ -97,6 +97,32 @@ class HtmlDeckTest(unittest.TestCase):
             htmldeck.build_file(self.d / "spec.json", out)
         self.assertEqual(sorted(p.name for p in (out / "assets").iterdir()), before)
 
+    def _mockup_next_to_spec(self):
+        (self.d / "mockup.html").write_text("<p>mockup</p>")
+        spec = _hub_spec()
+        spec["slides"][2]["items"].append({"type": "embed", "src": "mockup.html", "box": [0, 0, 0.1, 0.1]})
+        (self.d / "spec.json").write_text(json.dumps(spec))
+        return f"embed-{self.d.name}"
+
+    def test_embed_folder_holding_out_dir_is_not_copied_into_itself(self):
+        # mockup.html beside spec.json, OUT_DIR inside that folder: copying the folder must skip OUT_DIR
+        name = self._mockup_next_to_spec()
+        out = self.d / "out"
+        for _ in range(2):  # the second build sees the first build's out/ inside the embed folder
+            htmldeck.build_file(self.d / "spec.json", out)
+        emb = out / "assets" / name
+        self.assertTrue((emb / "mockup.html").exists())
+        self.assertFalse((emb / "out").exists(), "OUT_DIR copied into its own assets")
+
+    def test_embed_folder_equal_to_out_dir_skips_the_deck_assets(self):
+        name = self._mockup_next_to_spec()
+        for _ in range(2):
+            htmldeck.build_file(self.d / "spec.json", self.d)
+        emb = self.d / "assets" / name
+        self.assertTrue((emb / "mockup.html").exists())
+        self.assertFalse((emb / "assets").exists(), "the deck's own assets copied into the embed")
+        self.assertFalse(list(emb.glob(".assets-*")), "the temporary build folder copied into the embed")
+
     def test_rebuild_replaces_old_assets(self):
         _, _, out = self.build(_hub_spec())
         (out / "assets" / "stale.png").write_text("old")
